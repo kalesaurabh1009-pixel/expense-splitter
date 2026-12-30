@@ -183,6 +183,81 @@ def extract_total_amount(raw_text):
     return 0.0
 
 
+def has_total_line(raw_text):
+    """True if the bill has a TOTAL line, even one whose amount can't be read."""
+    for line in raw_text.lower().splitlines():
+        if re.search(r"\btotal\b", line) and not NOT_MONEY.search(line) and not re.search(r"sub\s*-?total", line):
+            return True
+    return False
+
+
+def prices_above_total(raw_text):
+    """Prices printed above the TOTAL line (needs paise or a rupee sign), without the subtotal."""
+    prices = []
+    for line in raw_text.splitlines():
+        if has_total_line(line):
+            break
+        if re.search(r"sub\s*-?total", line, re.IGNORECASE):
+            continue
+        price = re.search(
+            r"(?:(?:₹|rs\.?|inr)\s*(\d[\d,]*(?:\.\d{1,2})?)|\s(\d[\d,]*\.\d{2}))\s*$", line, re.IGNORECASE
+        )
+        if price:
+            prices.append(clean_currency_str(price.group(1) or price.group(2)))
+    return prices
+
+
+def items_add_up(raw_text):
+    """True if two or more prices add up exactly to the printed total."""
+    prices = prices_above_total(raw_text)
+    return len(prices) >= 2 and abs(sum(prices) - total_on_its_line(raw_text)) < 0.01
+
+
+def total_on_its_line(raw_text):
+    """
+    The amount printed on the TOTAL line itself, or 0.0. Never guesses from other lines.
+    A total smaller than one of its own items is half-hidden or misread, so it is dropped,
+    unless the bill has a discount.
+    """
+    lines = [line for line in raw_text.splitlines() if has_total_line(line)]
+    total = extract_total_amount("\n".join(lines)) if lines else 0.0
+    discount = re.search(r"\b(discount|disc|off|less|coupon|savings?|saved)\b", raw_text, re.IGNORECASE)
+    if total < max(prices_above_total(raw_text), default=0.0) and not discount:
+        return 0.0
+    return total
+
+
+def agree_on_total(readings):
+    """
+    Compare several readings of the same photo.
+    Returns (total, sure). A total is sure when the items add up to it,
+    or when two readings give the same amount.
+    If a TOTAL line is there but unreadable, returns 0.0 instead of guessing.
+    """
+    if len(readings) == 1:
+        total = extract_total_amount(readings[0])
+        return total, total > 0
+
+    # OCR sometimes leaves a gap before the paise: "1400 .00"
+    readings = [re.sub(r"(\d) \.(\d{2})\b", r"\1.\2", text) for text in readings]
+    for text in readings:
+        if items_add_up(text):
+            return total_on_its_line(text), True
+
+    printed = [total_on_its_line(text) for text in readings]
+    for amount in printed:
+        if amount > 0 and printed.count(amount) >= 2:
+            return amount, True
+    if any(has_total_line(text) for text in readings):
+        return 0.0, False
+
+    guesses = [extract_total_amount(text) for text in readings]
+    for amount in guesses:
+        if amount > 0 and guesses.count(amount) >= 2:
+            return amount, False
+    return 0.0, False
+
+
 def extract_tax_amount(raw_text):
     """
     Search for tax amount (GST, CGST, SGST, IGST, VAT, Sales Tax) in receipt text.
