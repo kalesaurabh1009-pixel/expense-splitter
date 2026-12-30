@@ -55,7 +55,7 @@ python -m unittest tests/test_splitter.py tests/test_pipeline.py
 ## Known limits
 
 - Data is saved on one computer. There is no login or sync yet.
-- Blurry or handwritten receipts may be read wrongly, so check the details before saving.
+- Dark, tilted, faded, blurry or handwritten receipts may be read wrongly, so check the details before saving.
 
 ## How this was made
 
