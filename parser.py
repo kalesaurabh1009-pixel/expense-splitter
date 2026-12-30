@@ -83,6 +83,11 @@ GENERIC_HEADER_PATTERNS = [
 ]
 
 
+# "Total" likha hai, par paisa nahi
+NOT_MONEY = re.compile(
+    r"\b(qty|quantity|items?|pcs|savings?)\b")
+
+
 def clean_currency_str(amount_str):
     """Normalize extracted Indian/International currency string into a clean float."""
     if not amount_str:
@@ -136,6 +141,8 @@ def extract_total_amount(raw_text):
         for line in reversed(lines):
             line_lower = line.lower()
             if re.search(pattern, line_lower):
+                if NOT_MONEY.search(line_lower):
+                    continue
                 # Exclude subtotal or tax lines if searching generic 'total' or 'amount'
                 if pattern in [r"\btotal\b", r"\bamount\b"] and ("subtotal" in line_lower or "tax" in line_lower or "tender" in line_lower):
                     continue
