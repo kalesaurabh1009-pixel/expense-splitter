@@ -189,7 +189,8 @@ if page == "📸 Scan Student Receipt":
         preprocess_method = st.selectbox(
             "Image Preprocessing Algorithm",
             [
-                ("adaptive", "Adaptive Gaussian Binarization (Recommended for wrinkled paper & uneven shadows)"),
+                ("auto", "Auto: straighten, even out the light and read twice (Recommended)"),
+                ("adaptive", "Adaptive Gaussian Binarization (Wrinkled paper & uneven shadows)"),
                 ("otsu", "Otsu's Thresholding (Best for uniform high-contrast documents)"),
                 ("contrast", "CLAHE Contrast Boost + Unsharp Mask (Best for faded thermal receipts)"),
                 ("grayscale", "Standard Grayscale Conversion (No binarization)"),
@@ -232,9 +233,12 @@ if page == "📸 Scan Student Receipt":
 
             # Parse details using Regex & NLP engine
             parsed = parser.parse_receipt(ocr_result["raw_text"])
+            parsed["total"], total_sure = parser.agree_on_total(ocr_result["readings"])
 
             st.markdown("### ✍️ Review & Confirm Student Expense Details (₹ INR)")
             st.info("The fields below were auto-detected using pattern matching. Verify, adjust roommate split, and save to your expense ledger.")
+            if not total_sure:
+                st.warning("The total could not be read clearly. Check it with the bill before saving.")
 
             # Form for saving expense
             with st.form("save_expense_form"):
@@ -610,7 +614,7 @@ elif page == "⚙️ Hostel Budget & Viva Guide":
 > **Answer:** Indian receipts use various symbols (`₹`, `Rs.`, `Rs`, `INR`, `/-`) and frequently omit decimal paise (e.g. `Rs. 450/-` rather than `450.00`). The custom regex engine in `parser.py` extracts both integer and decimal formats, removes Indian thousand-separators (lakhs/thousands commas), and accurately isolates the transaction total from GST/tax and order numbers.
 
 ### Q3: Why use Adaptive Gaussian Binarization over Otsu's or standard thresholding?
-> **Answer:** Smartphone photos taken in dimly lit hostel rooms suffer from crumpled paper shadows and uneven desk lamp lighting. Otsu's global thresholding applies a single numerical cutoff across the entire image, turning shadows into large black blobs. **Adaptive Gaussian Binarization** evaluates each small $21 \\times 21$ pixel neighborhood dynamically, cleanly isolating text foreground from background shadows.
+> **Answer:** Smartphone photos taken in dimly lit hostel rooms suffer from crumpled paper shadows and uneven desk lamp lighting. Otsu's global thresholding applies a single numerical cutoff across the entire image, turning shadows into large black blobs. **Adaptive Gaussian Binarization** evaluates each small $21 \\times 21$ pixel neighborhood dynamically, cleanly isolating text foreground from background shadows. The default **Auto** mode goes further: it straightens the photo, evens out the light and reads the bill at least twice.
 
 ### Q4: How is UPI payment method detected?
 > **Answer:** In India, over 80% of student transactions occur through UPI. The system parses receipt metadata for transaction references (`UPI/`, `@okaxis`, `VPA`, `PhonePe`, `Google Pay`, `Paytm`, `BHIM`, `QR Scan`) to automatically categorize the payment mode as **UPI**.
