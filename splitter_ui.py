@@ -110,6 +110,8 @@ def _scan_receipt(key):
             st.error(f"Could not read the receipt: {result['error']}")
             return
         parsed = parser.parse_receipt(result["raw_text"])
+        # The photo is read more than once; only an agreed total is filled in.
+        parsed["total"], sure = parser.agree_on_total(result["readings"])
         # These keys belong to widgets created later in this same run.
         st.session_state[key("desc")] = parsed["vendor"] or ""
         st.session_state[key("total")] = float(parsed["total"] or 0)
@@ -121,10 +123,12 @@ def _scan_receipt(key):
             st.session_state[key("date")] = datetime.strptime(parsed["date"], "%Y-%m-%d").date()
         except (TypeError, ValueError):
             pass  # No readable date; leave the field as it is.
-        if parsed["total"]:
+        if parsed["total"] and sure:
             st.success("Receipt read. Check the details below before saving.")
+        elif parsed["total"]:
+            st.warning("I'm not sure about this amount. Check it with the bill before saving.")
         else:
-            st.warning("No total was found on this receipt. Enter the amount below.")
+            st.warning("The total could not be read clearly. Enter the amount below.")
 
 
 def _add_bill(group_id, member_names, my_id):
