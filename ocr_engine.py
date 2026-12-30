@@ -12,6 +12,8 @@ import pytesseract
 from PIL import Image, ImageOps
 import pymupdf  # PyMuPDF
 
+import parser
+
 
 # ---------------------------------------------------------------------------
 # Tesseract Path Detection & Setup
@@ -139,6 +141,61 @@ def preprocess_image(cv_image, method="adaptive"):
     return processed
 
 
+def even_light(gray, faint=False):
+    """
+    Divide by the paper's own brightness, so dark corners and shadows turn white.
+    With faint=True, light grey print is also pulled down to black (faded bills).
+    """
+    small = cv2.resize(gray, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
+    paper = cv2.medianBlur(cv2.dilate(small, np.ones((9, 9), np.uint8)), 31)
+    paper = cv2.resize(paper, (gray.shape[1], gray.shape[0]), interpolation=cv2.INTER_LINEAR)
+    flat = cv2.divide(gray, np.maximum(paper, 1), scale=255)
+    if faint:
+        flat = cv2.GaussianBlur(flat, (0, 0), 1.6)
+        white, black = 240.0, 190.0
+    else:
+        white, black = 255.0, float(np.percentile(flat, 1))
+    spread = max(white - black, 1.0)
+    return np.clip((flat.astype(np.float32) - black) * 255.0 / spread, 0, 255).astype(np.uint8)
+
+
+def resize_long_side(image, target):
+    """Tesseract reads best when letters are neither tiny nor huge."""
+    scale = target / max(image.shape[:2])
+    method = cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC
+    return cv2.resize(image, None, fx=scale, fy=scale, interpolation=method)
+
+
+def find_tilt(gray, limit=25):
+    """Angle (degrees) that makes the text lines straight: rows of ink are sharpest there."""
+    scale = 500.0 / max(gray.shape)
+    small = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    dark = cv2.morphologyEx(small, cv2.MORPH_BLACKHAT, np.ones((9, 9), np.uint8)).astype(np.float32)
+    h, w = dark.shape
+
+    def sharpness(angle):
+        turn = cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1.0)
+        rows = cv2.warpAffine(dark, turn, (w, h)).sum(axis=1)
+        return float(((rows[1:] - rows[:-1]) ** 2).sum())
+
+    best = max(range(-limit, limit + 1), key=sharpness)
+    return max(np.arange(best - 1, best + 1.01, 0.25), key=sharpness)
+
+
+def straighten(image, angle):
+    """Rotate the photo without cutting its corners."""
+    if abs(angle) < 0.3:
+        return image
+    h, w = image.shape[:2]
+    turn = cv2.getRotationMatrix2D((w / 2, h / 2), float(angle), 1.0)
+    cos, sin = abs(turn[0, 0]), abs(turn[0, 1])
+    new_w, new_h = int(h * sin + w * cos), int(h * cos + w * sin)
+    turn[0, 2] += new_w / 2 - w / 2
+    turn[1, 2] += new_h / 2 - h / 2
+    return cv2.warpAffine(image, turn, (new_w, new_h), flags=cv2.INTER_CUBIC,
+                          borderMode=cv2.BORDER_REPLICATE)
+
+
 # ---------------------------------------------------------------------------
 # File Loading (Images & PDFs)
 # ---------------------------------------------------------------------------
@@ -193,7 +250,31 @@ def load_image_from_file(file_obj_or_path):
 # ---------------------------------------------------------------------------
 # Text Extraction (OCR Pipeline)
 # ---------------------------------------------------------------------------
-def extract_text_from_image(file_obj_or_path, method="adaptive"):
+def read_receipt(cv_image):
+    """
+    Straighten the bill, even out the light and read it twice.
+    If the two totals don't agree, read it twice more with the faint print made darker.
+    Returns (texts, cleaned image).
+    """
+    gray = cv2.cvtColor(cv_image, cv2.COLOR_BGR2GRAY) if cv_image.ndim == 3 else cv_image
+    gray = resize_long_side(gray, 1800)
+    gray = straighten(gray, find_tilt(gray))
+    clean = even_light(gray)
+
+    def read(view):
+        return pytesseract.image_to_string(Image.fromarray(view), config="--oem 3 --psm 6").strip()
+
+    texts = [
+        read(resize_long_side(clean, int(max(clean.shape) * 0.7))),
+        read(cv2.GaussianBlur(clean, (0, 0), 1.0)),
+    ]
+    if not parser.agree_on_total(texts)[1]:
+        faint = even_light(gray, faint=True)
+        texts += [read(faint), read(resize_long_side(faint, int(max(faint.shape) * 0.7)))]
+    return texts, clean
+
+
+def extract_text_from_image(file_obj_or_path, method="auto"):
     """
     Full OCR pipeline:
     1. Loads receipt image or PDF
@@ -213,6 +294,22 @@ def extract_text_from_image(file_obj_or_path, method="adaptive"):
 
     try:
         cv_original, pil_original = load_image_from_file(file_obj_or_path)
+
+        if method == "auto":
+            texts, clean = read_receipt(cv_original)
+            total, _ = parser.agree_on_total(texts)
+            # Show the text that holds the agreed total, else the fullest one
+            matching = [t for t in texts if total and parser.extract_total_amount(t) == total]
+            best_text = (matching or [max(texts, key=len)])[0]
+            return {
+                "success": True,
+                "raw_text": best_text,
+                "readings": texts,
+                "preprocessed_image": Image.fromarray(clean),
+                "original_image": pil_original,
+                "error": None
+            }
+
         cv_processed = preprocess_image(cv_original, method=method)
         pil_processed = Image.fromarray(cv_processed)
 
@@ -231,6 +328,7 @@ def extract_text_from_image(file_obj_or_path, method="adaptive"):
         return {
             "success": True,
             "raw_text": raw_text.strip(),
+            "readings": [raw_text.strip()],
             "preprocessed_image": pil_processed,
             "original_image": pil_original,
             "error": None
