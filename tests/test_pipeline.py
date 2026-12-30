@@ -148,5 +148,15 @@ class TestStudentExpenseTracker(unittest.TestCase):
             self.assertEqual(parsed["total"], 12500.00)
 
 
+class TestTotalLine(unittest.TestCase):
+    """A Rs 920 shop bill was once read as Rs 19 because of "Total Qty 19"."""
+
+    def test_quantity_line_is_not_the_total(self):
+        for line in ("Total Qty 19", "Total Items: 19", "Total Savings 85.00"):
+            bill = "GOA SUPER MART\nSunscreen 450.00\nTOTAL 920.00\n" + line + "\nPaid by UPI"
+            with self.subTest(line=line):
+                self.assertEqual(parser.parse_receipt(bill)["total"], 920.00)
+
+
 if __name__ == "__main__":
     unittest.main()
