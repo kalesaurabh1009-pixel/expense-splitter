@@ -9,7 +9,7 @@ import shutil
 import cv2
 import numpy as np
 import pytesseract
-from PIL import Image
+from PIL import Image, ImageOps
 import pymupdf  # PyMuPDF
 
 
@@ -180,9 +180,9 @@ def load_image_from_file(file_obj_or_path):
 
     # 2. Handle standard image file or stream
     if isinstance(file_obj_or_path, str):
-        pil_img = Image.open(file_obj_or_path).convert("RGB")
+        pil_img = ImageOps.exif_transpose(Image.open(file_obj_or_path)).convert("RGB")
     else:
-        pil_img = Image.open(file_obj_or_path).convert("RGB")
+        pil_img = ImageOps.exif_transpose(Image.open(file_obj_or_path)).convert("RGB")
         if hasattr(file_obj_or_path, "seek"):
             file_obj_or_path.seek(0)
 
